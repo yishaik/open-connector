@@ -29,10 +29,13 @@ describe("WhatsApp Workers credential validation", () => {
   });
 
   it("refuses an unfollowed redirect without forwarding credentials", async () => {
-    const fetcher = vi.fn(async () => new Response(null, {
-      status: 302,
-      headers: { location: "https://other.example.com/" },
-    }));
+    const fetcher = vi.fn(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://other.example.com/" },
+        }),
+    );
     await expect(credentialValidators.apiKey!(input, { fetcher })).rejects.toThrow("WhatsApp bridge rejected request");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
