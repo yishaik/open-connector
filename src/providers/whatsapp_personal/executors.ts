@@ -48,6 +48,16 @@ function accessCredentials(values: Record<string, string>): Pick<Context, "cfAcc
   return { cfAccessClientId, cfAccessClientSecret };
 }
 
+// Only fixed labels derived from HTTP status; never forward upstream error bodies.
+function upstreamReason(status: number): string {
+  if (status === 0 || (status >= 300 && status < 400)) return "upstream_redirect";
+  if (status === 401 || status === 403) return "upstream_auth_rejected";
+  if (status === 429) return "upstream_rate_limited";
+  if (status >= 520 && status <= 530) return "upstream_edge_error";
+  if (status >= 500) return "upstream_unavailable";
+  return "upstream_rejected";
+}
+
 async function request(ctx: Context, name: string, input: Record<string, unknown>): Promise<unknown> {
   const res = await ctx.fetcher(new URL("/v1/actions/" + name, ctx.baseUrl), {
     method: "POST",
@@ -64,17 +74,19 @@ async function request(ctx: Context, name: string, input: Record<string, unknown
     signal: ctx.signal,
   });
   if (!res.ok) {
-    throw new ProviderRequestError(res.status, "WhatsApp bridge rejected request");
+    throw new ProviderRequestError(res.status || 502, "WhatsApp bridge rejected request", {
+      reason: upstreamReason(res.status),
+    });
   }
   const bytes = await readBoundedResponseBytes(res, {
     maxBytes: maxResponse,
     fieldName: "WhatsApp response",
-    createError: (message) => new ProviderRequestError(502, message),
+    createError: (message) => new ProviderRequestError(502, message, { reason: "upstream_response_limit" }),
   });
   try {
     return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {
-    throw new ProviderRequestError(502, "WhatsApp bridge returned invalid JSON");
+    throw new ProviderRequestError(502, "WhatsApp bridge returned invalid JSON", { reason: "upstream_invalid_json" });
   }
 }
 
