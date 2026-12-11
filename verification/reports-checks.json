@@ -4,7 +4,11 @@
   "production_console_build": "passed",
   "web_and_new_reporting_tests": { "files": 31, "passed": 221, "failed": 0 },
   "additional_existing_backend_regressions": {
-    "files": ["src/server/cloudflare.test.ts", "src/server/storage/d1/runtime-store.test.ts", "src/server/api/auth.test.ts"],
+    "files": [
+      "src/server/cloudflare.test.ts",
+      "src/server/storage/d1/runtime-store.test.ts",
+      "src/server/api/auth.test.ts"
+    ],
     "passed": 72,
     "failed": 0
   },
