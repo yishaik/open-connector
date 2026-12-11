@@ -45,6 +45,7 @@ export interface D1RuntimeDatabaseOptions {
   runLimit?: number;
   secretCodec?: ISecretCodec;
   archiveUsage?: boolean;
+  scheduledRunRetention?: boolean;
 }
 
 export class D1RuntimeDatabase implements RuntimeDatabase {
@@ -74,7 +75,12 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
     this.oauthStateStore = new SqlOAuthStateStore(transaction, secretCodec);
     this.runtimeTokenStore = new D1RuntimeTokenStore(database);
     this.runtimePolicyStore = new D1RuntimePolicyStore(database);
-    this.runLogStore = new D1RunLogStore(database, options.runLimit ?? DEFAULT_RUN_LIMIT, options.archiveUsage);
+    this.runLogStore = new D1RunLogStore(
+      database,
+      options.runLimit ?? DEFAULT_RUN_LIMIT,
+      options.archiveUsage,
+      options.scheduledRunRetention,
+    );
     this.idempotencyStore = new D1IdempotencyStore(database, secretCodec);
     this.marketplaceStore = new D1MarketplaceStore(database);
   }
@@ -373,10 +379,13 @@ export class D1RunLogStore implements IRunLogStore {
   private readonly limit: number;
   private readonly archiveUsage: boolean;
 
-  constructor(database: D1DatabaseBinding, limit: number, archiveUsage = false) {
+  private readonly scheduledRetention: boolean;
+
+  constructor(database: D1DatabaseBinding, limit: number, archiveUsage = false, scheduledRetention = false) {
     this.database = database;
     this.limit = limit;
     this.archiveUsage = archiveUsage;
+    this.scheduledRetention = scheduledRetention;
   }
 
   async add(run: RunLog): Promise<RunLogWriteResult> {
@@ -408,6 +417,8 @@ export class D1RunLogStore implements IRunLogStore {
     if (this.archiveUsage) await this.database.batch([insert, usageEventStatement(this.database, run)]);
     else await insert.run();
 
+    if (this.scheduledRetention) return { retentionApplied: false, retentionDeferred: true };
+
     try {
       await this.database
         .prepare(
@@ -426,6 +437,24 @@ export class D1RunLogStore implements IRunLogStore {
     } catch {
       return { retentionApplied: false };
     }
+  }
+
+  /** One atomic, bounded sweep: keep the newest N by timestamp and ID. */
+  async runScheduledRetention(): Promise<number> {
+    const result = await this.database
+      .prepare(
+        `
+        delete from runs
+        where id in (
+          select id from runs
+          order by started_at desc, id desc
+          limit ? offset ?
+        )
+        `,
+      )
+      .bind(500, this.limit)
+      .run();
+    return result.meta.changes ?? 0;
   }
 
   async get(id: string): Promise<RunLog | undefined> {
