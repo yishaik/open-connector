@@ -255,7 +255,7 @@ export class ActionRunner {
     try {
       const write = await this.options.runs.add(runLog);
       auditPersisted = true;
-      if (!write.retentionApplied) {
+      if (!write.retentionApplied && !write.retentionDeferred) {
         this.options.logger?.warn({ ...logContext, auditPersisted }, "run audit retention failed");
       }
     } catch {

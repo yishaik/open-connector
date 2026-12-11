@@ -43,6 +43,8 @@ export interface RunLogPage {
 }
 
 export interface RunLogWriteResult {
+  /** Scheduled maintenance owns retention for this write. */
+  retentionDeferred?: true;
   retentionApplied: boolean;
 }
 

@@ -35,6 +35,9 @@ interface CloudflareExecutionContext {
   passThroughOnException(): void;
 }
 
+// A dedicated hourly Cron Trigger must be verified before enabling deferred retention.
+const d1RunRetentionCron = "11 * * * *";
+
 let configuredCatalog: CatalogStore | undefined;
 
 /** Supply a catalog prepared during isolate startup by the embedded deployment entrypoint. */
@@ -48,12 +51,26 @@ const appCache = new PromiseCache<ConnectApp>();
 const mcpOAuthCache = new PromiseCache<McpOAuthHandler>();
 
 export default {
-  async scheduled(_event: unknown, env: CloudflareEnv, ctx: CloudflareExecutionContext): Promise<void> {
+  async scheduled(event: unknown, env: CloudflareEnv, ctx: CloudflareExecutionContext): Promise<void> {
     setPrivateNetworkAccessAllowed(parsePrivateNetworkAccessFlag(env.OOMOL_CONNECT_ALLOW_PRIVATE_NETWORK));
     setEgressTrustedHosts(parseEgressTrustedHosts(env.OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS));
     const database = new D1RuntimeDatabase(env.DB, {
       secretCodec: await createSecretCodec(env.OOMOL_CONNECT_ENCRYPTION_KEY),
+      runLimit: readPositiveInteger(env.OOMOL_CONNECT_RUN_LIMIT, DEFAULT_RUN_LIMIT),
     });
+    if (typeof event === "object" && event !== null && "cron" in event && event.cron === d1RunRetentionCron) {
+      if (env.OOMOL_CONNECT_D1_SCHEDULED_RUN_RETENTION === "1") {
+        ctx.waitUntil(
+          database.runLogStore.runScheduledRetention().then(
+            (deleted) => workerLogger.info({ deleted }, "scheduled D1 run retention completed"),
+            () => {
+              throw new Error("scheduled D1 run retention failed");
+            },
+          ),
+        );
+      }
+      return;
+    }
     const cleanup = new SaasCleanupService({
       store: database.saasProjectStore,
       requests: database.connectionRequestStore,
@@ -122,6 +139,7 @@ async function createCloudflareApp(env: CloudflareEnv, publicOrigin: string): Pr
       secretCodec,
       runLimit: readPositiveInteger(env.OOMOL_CONNECT_RUN_LIMIT, DEFAULT_RUN_LIMIT),
       archiveUsage: env.OOMOL_CONNECT_USAGE_REPORTS === "1",
+      scheduledRunRetention: env.OOMOL_CONNECT_D1_SCHEDULED_RUN_RETENTION === "1",
     }),
     transitFiles: (() => {
       const transitFileOptions = {
@@ -223,6 +241,7 @@ function createCacheKey(env: CloudflareEnv, publicOrigin: string): string {
     transitFileTtlSeconds: env.OOMOL_CONNECT_TRANSIT_FILE_TTL_SECONDS ?? "",
     transitFileMaxBytes: env.OOMOL_CONNECT_TRANSIT_FILE_MAX_BYTES ?? "",
     runLimit: env.OOMOL_CONNECT_RUN_LIMIT ?? "",
+    scheduledRunRetention: env.OOMOL_CONNECT_D1_SCHEDULED_RUN_RETENTION ?? "",
     usageReports: env.OOMOL_CONNECT_USAGE_REPORTS ?? "",
     oauthCloseDelaySeconds: env.OOMOL_CONNECT_OAUTH_CLOSE_DELAY_SECONDS ?? "",
   });

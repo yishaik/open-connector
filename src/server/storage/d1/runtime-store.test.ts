@@ -475,6 +475,28 @@ describe("D1RuntimeDatabase", () => {
     });
   });
 
+  it("defers request-path retention and keeps sweep work bounded with stable timestamp ties", async () => {
+    const d1 = new SqliteD1Database();
+    try {
+      const { runLogStore } = new D1RuntimeDatabase(d1, { runLimit: 2, scheduledRunRetention: true });
+      const at = "2026-06-30T00:00:00.000Z";
+      for (let i = 0; i < 503; i++) {
+        const id = "run-" + String(i).padStart(3, "0");
+        expect(await runLogStore.add(createRun(id, at))).toEqual({
+          retentionApplied: false,
+          retentionDeferred: true,
+        });
+      }
+      expect((await d1.prepare("select count(*) as n from runs").first<{ n: number }>())?.n).toBe(503);
+      await expect(runLogStore.runScheduledRetention()).resolves.toBe(500);
+      await expect(runLogStore.runScheduledRetention()).resolves.toBe(1);
+      await expect(runLogStore.runScheduledRetention()).resolves.toBe(0);
+      expect((await runLogStore.list()).items.map((run) => run.id)).toEqual(["run-502", "run-501"]);
+    } finally {
+      d1.close();
+    }
+  });
+
   it("paginates recent runs with a cursor", async () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { runLimit: 4 });
 

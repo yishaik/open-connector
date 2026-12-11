@@ -456,3 +456,48 @@ it("processes scheduled cleanup without an HTTP request, public origin or asset 
     vi.unstubAllGlobals();
   }
 });
+
+it("runs D1 retention only on the dedicated enabled cron and uses the configured limit", async () => {
+  const binding = new SqliteD1Database();
+  const prepare = vi.spyOn(binding, "prepare");
+  const pending: Promise<unknown>[] = [];
+  const context = {
+    waitUntil(promise: Promise<unknown>) {
+      pending.push(promise);
+    },
+    passThroughOnException() {},
+  };
+  const env: CloudflareEnv = {
+    DB: binding,
+    TRANSIT_FILES: new UnusedR2Bucket(),
+    OOMOL_CONNECT_RUN_LIMIT: "2",
+  };
+  const deleted = () => prepare.mock.calls.filter(([sql]) => /delete from runs/.test(sql)).length;
+  try {
+    binding.exec(`
+      insert into runs (id, service, action_id, caller, started_at, completed_at, ok, value)
+      values
+        ('a','example','test','mcp','2026-01-01','2026-01-01',1,'{}'),
+        ('b','example','test','mcp','2026-01-01','2026-01-01',1,'{}'),
+        ('c','example','test','mcp','2026-01-01','2026-01-01',1,'{}')
+    `);
+    await worker.scheduled({ cron: "11 * * * *" }, env, context);
+    expect(pending).toHaveLength(0);
+    expect(deleted()).toBe(0);
+    const enabled = { ...env, OOMOL_CONNECT_D1_SCHEDULED_RUN_RETENTION: "1" };
+    await worker.scheduled({ cron: "0 * * * *" }, enabled, context);
+    await Promise.all(pending.splice(0));
+    expect(deleted()).toBe(0);
+    await worker.scheduled({ cron: "11 * * * *" }, enabled, context);
+    expect(pending).toHaveLength(1);
+    await Promise.all(pending);
+    expect(deleted()).toBe(1);
+    expect((await binding.prepare("select id from runs order by id").all()).results).toEqual([
+      { id: "b" },
+      { id: "c" },
+    ]);
+  } finally {
+    prepare.mockRestore();
+    binding.close();
+  }
+});
