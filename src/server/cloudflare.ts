@@ -63,7 +63,9 @@ export default {
         ctx.waitUntil(
           database.runLogStore.runScheduledRetention().then(
             (deleted) => workerLogger.info({ deleted }, "scheduled D1 run retention completed"),
-            () => { throw new Error("scheduled D1 run retention failed"); },
+            () => {
+              throw new Error("scheduled D1 run retention failed");
+            },
           ),
         );
       }
