@@ -493,7 +493,8 @@ it("runs D1 retention only on the dedicated enabled cron and uses the configured
     await Promise.all(pending);
     expect(deleted()).toBe(1);
     expect((await binding.prepare("select id from runs order by id").all()).results).toEqual([
-      { id: "b" }, { id: "c" },
+      { id: "b" },
+      { id: "c" },
     ]);
   } finally {
     prepare.mockRestore();
