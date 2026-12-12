@@ -36,6 +36,7 @@ export interface RuntimeTokenCreation {
 export interface IRuntimeTokenStore {
   add(record: RuntimeTokenRecord): Promise<void>;
   list(): Promise<RuntimeTokenRecord[]>;
+  hasAny?(): Promise<boolean>;
   findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined>;
   updatePolicy(id: string, policy: TokenPolicy): Promise<RuntimeTokenRecord | undefined>;
   revoke(id: string): Promise<boolean>;
@@ -85,6 +86,13 @@ export class RuntimeTokenService {
 
   async listTokens(): Promise<RuntimeTokenSummary[]> {
     return (await this.store.list()).map(summarizeRuntimeToken);
+  }
+
+  async hasTokens(): Promise<boolean> {
+    if (this.store.hasAny) {
+      return this.store.hasAny();
+    }
+    return (await this.store.list()).length > 0;
   }
 
   async revokeToken(id: string): Promise<boolean> {

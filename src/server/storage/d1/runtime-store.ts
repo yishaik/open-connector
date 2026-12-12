@@ -41,8 +41,17 @@ import { SqlTriggerStore } from "../trigger-store.ts";
 
 type SecretJsonTable = "oauth_client_configs";
 
+const LARGE_RUN_LIMIT_THRESHOLD = 100;
+const DEFAULT_LARGE_RUN_PRUNE_EVERY = 100;
+
+export interface D1RunLogStoreOptions {
+  pruneEvery?: number;
+  random?: () => number;
+}
+
 export interface D1RuntimeDatabaseOptions {
   runLimit?: number;
+  runPruneEvery?: number;
   secretCodec?: ISecretCodec;
   archiveUsage?: boolean;
   scheduledRunRetention?: boolean;
@@ -80,6 +89,7 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
       options.runLimit ?? DEFAULT_RUN_LIMIT,
       options.archiveUsage,
       options.scheduledRunRetention,
+      { pruneEvery: options.runPruneEvery },
     );
     this.idempotencyStore = new D1IdempotencyStore(database, secretCodec);
     this.marketplaceStore = new D1MarketplaceStore(database);
@@ -216,6 +226,11 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
       )
       .all<RuntimeRow>();
     return results.map(readRuntimeTokenRow);
+  }
+
+  async hasAny(): Promise<boolean> {
+    const row = await this.database.prepare("select 1 from runtime_tokens limit 1").first();
+    return Boolean(row);
   }
 
   async findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined> {
@@ -380,12 +395,27 @@ export class D1RunLogStore implements IRunLogStore {
   private readonly archiveUsage: boolean;
 
   private readonly scheduledRetention: boolean;
+  private readonly pruneEvery: number;
+  private readonly random: () => number;
 
-  constructor(database: D1DatabaseBinding, limit: number, archiveUsage = false, scheduledRetention = false) {
+  constructor(
+    database: D1DatabaseBinding,
+    limit: number,
+    archiveUsage = false,
+    scheduledRetention = false,
+    options: D1RunLogStoreOptions = {},
+  ) {
     this.database = database;
     this.limit = limit;
     this.archiveUsage = archiveUsage;
     this.scheduledRetention = scheduledRetention;
+    const defaultPruneEvery = limit > LARGE_RUN_LIMIT_THRESHOLD ? DEFAULT_LARGE_RUN_PRUNE_EVERY : 1;
+    const configured = options.pruneEvery;
+    this.pruneEvery =
+      typeof configured === "number" && Number.isInteger(configured) && configured >= 1
+        ? configured
+        : defaultPruneEvery;
+    this.random = options.random ?? Math.random;
   }
 
   async add(run: RunLog): Promise<RunLogWriteResult> {
@@ -418,6 +448,13 @@ export class D1RunLogStore implements IRunLogStore {
     else await insert.run();
 
     if (this.scheduledRetention) return { retentionApplied: false, retentionDeferred: true };
+
+    // Avoid scanning the full `runs` index (`LIMIT -1 OFFSET limit`) on every single D1 write
+    // when inline retention is active without scheduled cron sweeps.
+    if (this.pruneEvery > 1 && this.random() >= 1 / this.pruneEvery) {
+      // Deferred pruning is intentional; return true so ActionRunner only warns on actual D1 delete failures.
+      return { retentionApplied: true };
+    }
 
     try {
       await this.database

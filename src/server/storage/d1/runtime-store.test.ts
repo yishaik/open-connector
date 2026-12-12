@@ -7,7 +7,7 @@ import { connectionRequestStoreTests } from "../connection-request-store.cases.t
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
-import { D1RuntimeDatabase } from "./runtime-store.ts";
+import { D1RunLogStore, D1RuntimeDatabase } from "./runtime-store.ts";
 import { SqliteD1Database } from "./test-database.ts";
 
 const githubProfile = {
@@ -235,6 +235,28 @@ describe("D1RuntimeDatabase", () => {
     await expect(tokens.listTokens()).resolves.toEqual([]);
     await expect(tokens.verifyToken(created.token)).resolves.toBe(false);
     await expect(tokens.revokeToken(created.record.id)).resolves.toBe(false);
+    await expect(tokens.hasTokens()).resolves.toBe(false);
+  });
+
+  it("checks whether any runtime tokens exist via a LIMIT 1 query instead of listing all tokens", async () => {
+    const d1 = new SqliteD1Database();
+    const preparedSql: string[] = [];
+    const origPrepare = d1.prepare.bind(d1);
+    d1.prepare = ((sql: string) => {
+      preparedSql.push(sql.toLowerCase());
+      return origPrepare(sql);
+    }) as typeof d1.prepare;
+
+    const database = new D1RuntimeDatabase(d1);
+    const tokens = new RuntimeTokenService(database.runtimeTokenStore);
+
+    await expect(tokens.hasTokens()).resolves.toBe(false);
+    await tokens.createToken("first");
+    await tokens.createToken("second");
+
+    preparedSql.length = 0;
+    await expect(tokens.hasTokens()).resolves.toBe(true);
+    expect(preparedSql).toEqual(["select 1 from runtime_tokens limit 1"]);
   });
 
   it("defaults omitted allowedConnections to an unrestricted empty list", async () => {
@@ -561,6 +583,46 @@ describe("D1RuntimeDatabase", () => {
       retentionApplied: false,
     });
     await expect(database.runLogStore.get("run-2")).resolves.toMatchObject({ id: "run-2" });
+  });
+
+  it("samples inline retention pruning for large run limits when scheduled retention is off", async () => {
+    const d1 = new SqliteD1Database();
+    let deleteCount = 0;
+    const origPrepare = d1.prepare.bind(d1);
+    d1.prepare = ((sql: string) => {
+      if (sql.toLowerCase().includes("delete from runs")) deleteCount += 1;
+      return origPrepare(sql);
+    }) as typeof d1.prepare;
+
+    let sampleValue = 0.5;
+    const store = new D1RunLogStore(d1, 200, false, false, { random: () => sampleValue });
+    await expect(store.add(createRun("run-1", "2026-06-30T00:00:00.000Z"))).resolves.toEqual({
+      retentionApplied: true,
+    });
+    expect(deleteCount).toBe(0);
+
+    sampleValue = 0.005;
+    await expect(store.add(createRun("run-2", "2026-06-30T00:00:01.000Z"))).resolves.toEqual({
+      retentionApplied: true,
+    });
+    expect(deleteCount).toBe(1);
+  });
+
+  it("accumulates excess rows during skipped prunes and trims back to limit when sampled", async () => {
+    const d1 = new SqliteD1Database();
+    let sampleValue = 0.9;
+    const store = new D1RunLogStore(d1, 3, false, false, { pruneEvery: 10, random: () => sampleValue });
+
+    for (let i = 1; i <= 5; i += 1) {
+      await store.add(createRun(`run-${i}`, `2026-06-30T00:00:0${i}.000Z`));
+    }
+    const beforePrune = await d1.prepare("select count(*) as total from runs").first<{ total: number }>();
+    expect(beforePrune?.total).toBe(5);
+
+    sampleValue = 0.05;
+    await store.add(createRun("run-6", "2026-06-30T00:00:06.000Z"));
+    const afterPrune = await d1.prepare("select count(*) as total from runs").first<{ total: number }>();
+    expect(afterPrune?.total).toBe(3);
   });
 
   it("upserts the marketplace config and provider preferences", async () => {
