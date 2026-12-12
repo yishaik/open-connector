@@ -80,7 +80,7 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
   });
   await marketplace.initialize();
   const runtimeTokens = new RuntimeTokenService(options.runtimeDatabase.runtimeTokenStore, options.logger);
-  const hasStoredRuntimeTokens = async (): Promise<boolean> => (await runtimeTokens.listTokens()).length > 0;
+  const hasStoredRuntimeTokens = async (): Promise<boolean> => runtimeTokens.hasTokens();
   const allowedCustomOAuth = new Set(options.allowedCustomOAuth);
   const isCustomClientConfigAllowed = (service: string): boolean =>
     allowedCustomOAuth.has("*") || allowedCustomOAuth.has(service);

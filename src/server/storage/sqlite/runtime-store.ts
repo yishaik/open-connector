@@ -381,6 +381,10 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
       .map(readRuntimeTokenRow);
   }
 
+  async hasAny(): Promise<boolean> {
+    return Boolean(this.database.prepare("select 1 from runtime_tokens limit 1").get());
+  }
+
   async findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined> {
     // Custom migration sources may omit this table until the store is actually used.
     this.findByHashStatement ??= this.database.prepare(`

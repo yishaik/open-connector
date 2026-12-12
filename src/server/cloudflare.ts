@@ -57,6 +57,7 @@ export default {
     const database = new D1RuntimeDatabase(env.DB, {
       secretCodec: await createSecretCodec(env.OOMOL_CONNECT_ENCRYPTION_KEY),
       runLimit: readPositiveInteger(env.OOMOL_CONNECT_RUN_LIMIT, DEFAULT_RUN_LIMIT),
+      runPruneEvery: readPositiveInteger(env.OOMOL_CONNECT_RUN_PRUNE_EVERY, 0) || undefined,
     });
     if (typeof event === "object" && event !== null && "cron" in event && event.cron === d1RunRetentionCron) {
       if (env.OOMOL_CONNECT_D1_SCHEDULED_RUN_RETENTION === "1") {
@@ -241,6 +242,7 @@ function createCacheKey(env: CloudflareEnv, publicOrigin: string): string {
     transitFileTtlSeconds: env.OOMOL_CONNECT_TRANSIT_FILE_TTL_SECONDS ?? "",
     transitFileMaxBytes: env.OOMOL_CONNECT_TRANSIT_FILE_MAX_BYTES ?? "",
     runLimit: env.OOMOL_CONNECT_RUN_LIMIT ?? "",
+    runPruneEvery: env.OOMOL_CONNECT_RUN_PRUNE_EVERY ?? "",
     scheduledRunRetention: env.OOMOL_CONNECT_D1_SCHEDULED_RUN_RETENTION ?? "",
     usageReports: env.OOMOL_CONNECT_USAGE_REPORTS ?? "",
     oauthCloseDelaySeconds: env.OOMOL_CONNECT_OAUTH_CLOSE_DELAY_SECONDS ?? "",
